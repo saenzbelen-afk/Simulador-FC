@@ -1,0 +1,422 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Simulador Farmacocinética TP1 (1 compartimento)</title>
+  <style>
+    :root { --pad: 12px; --border: #d0d7de; }
+    body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; background:#fff; color:#111; }
+    header { padding: 14px 18px; border-bottom: 1px solid var(--border); }
+    header h1 { font-size: 18px; margin: 0 0 4px; }
+    header p { margin: 0; color:#444; font-size: 13px; }
+    main { display: grid; grid-template-columns: 360px 1fr; gap: 14px; padding: 14px; }
+    @media (max-width: 980px){ main { grid-template-columns: 1fr; } }
+    .card { border: 1px solid var(--border); border-radius: 12px; padding: var(--pad); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+    .card h2 { font-size: 14px; margin: 0 0 10px; }
+    label { display:block; font-size: 12px; color:#333; margin: 10px 0 4px; }
+    .row { display:grid; grid-template-columns: 1fr 90px; gap: 8px; align-items:center; }
+    input[type="range"] { width:100%; }
+    input[type="number"], select { width: 100%; padding: 8px; border:1px solid var(--border); border-radius: 10px; font-size: 13px; }
+    .small { font-size: 12px; color:#444; }
+    .badge { display:inline-block; padding: 2px 8px; border:1px solid var(--border); border-radius: 999px; font-size: 12px; color:#333; background:#fafafa; }
+    .btn { cursor:pointer; padding: 10px 12px; border-radius: 10px; border:1px solid var(--border); background:#111; color:#fff; font-weight:600; font-size: 13px; }
+    .btn.secondary { background:#fff; color:#111; }
+    .btnrow { display:flex; gap: 8px; flex-wrap:wrap; margin-top: 10px; }
+    canvas { width: 100%; height: 460px; border: 1px solid var(--border); border-radius: 12px; background:#fff; }
+    .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .kv { display:flex; justify-content:space-between; gap: 12px; padding: 6px 0; border-bottom: 1px dashed #eee; }
+    .kv:last-child { border-bottom:none; }
+    .kv b { font-weight:600; }
+    .warn { color:#7a3; }
+    .err { color:#b00; }
+    details { margin-top: 10px; }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; font-size: 12px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>Simulador Farmacocinética TP1 (modelo 1 compartimento)</h1>
+  <p>Comparación de curvas: <span class="badge">IV bolo</span> vs <span class="badge">Oral/IM/SC (absorción 1º orden)</span>. Sin librerías externas.</p>
+</header>
+
+<main>
+  <section class="card">
+    <h2>Parámetros</h2>
+
+    <label>Vía / Curva a mostrar</label>
+    <select id="route">
+      <option value="both" selected>Comparar IV vs Oral/IM/SC</option>
+      <option value="iv">Solo IV bolo</option>
+      <option value="extrav">Solo Oral/IM/SC</option>
+    </select>
+
+    <div class="grid2">
+      <div>
+        <label>Dosis (mg)</label>
+        <input id="dose" type="number" min="1" step="1" value="1000" />
+      </div>
+      <div>
+        <label>Vd (L)</label>
+        <input id="vd" type="number" min="1" step="0.1" value="1" />
+      </div>
+    </div>
+
+    <div class="grid2">
+      <div>
+        <label>t½ (h)</label>
+        <input id="thalf" type="number" min="0.1" step="0.1" value="4" />
+        <div class="small">Se calcula k = ln(2)/t½</div>
+      </div>
+      <div>
+        <label>Tiempo total (h)</label>
+        <input id="tmax" type="number" min="1" step="1" value="24" />
+      </div>
+    </div>
+
+    <label>F (biodisponibilidad) — solo vía no IV</label>
+    <div class="row">
+      <input id="F" type="range" min="0" max="1" step="0.01" value="0.8" />
+      <input id="Fnum" type="number" min="0" max="1" step="0.01" value="0.8" />
+    </div>
+
+    <label>Ka (h⁻¹) — constante de absorción (no IV)</label>
+    <div class="row">
+      <input id="Ka" type="range" min="0.05" max="5" step="0.05" value="1.2" />
+      <input id="Kanum" type="number" min="0.05" max="5" step="0.05" value="1.2" />
+    </div>
+    <div class="small">Sugerencia docente: explore <b>Ka &lt; k</b> (flip‑flop) vs <b>Ka &gt; k</b>.</div>
+
+    <label>Escala del eje Y</label>
+    <select id="yscale">
+      <option value="linear" selected>Aritmética</option>
+      <option value="log">Semilog (log10)</option>
+    </select>
+
+    <div class="btnrow">
+      <button class="btn" id="recalc">Actualizar curva</button>
+      <button class="btn secondary" id="reset">Reset</button>
+    </div>
+
+    <details>
+      <summary class="small"><b>Qué fórmulas usa</b></summary>
+      <div class="small">
+        <p><b>IV bolo:</b> C(t) = (Dose/Vd) · e<sup>-k·t</sup></p>
+        <p><b>Extravascular (oral/IM/SC):</b> C(t) = (F·Dose·Ka)/(Vd·(Ka-k)) · (e<sup>-k·t</sup> − e<sup>-Ka·t</sup>)</p>
+        <p>k = ln(2)/t½</p>
+      </div>
+    </details>
+  </section>
+
+  <section class="card">
+    <h2>Curvas y métricas</h2>
+    <canvas id="plot" width="1100" height="520" aria-label="Gráfico concentración-tiempo"></canvas>
+
+    <div class="grid2" style="margin-top:10px;">
+      <div class="card" style="padding:10px;">
+        <h2 style="margin-bottom:6px;">IV bolo</h2>
+        <div id="ivMetrics"></div>
+      </div>
+      <div class="card" style="padding:10px;">
+        <h2 style="margin-bottom:6px;">Oral/IM/SC</h2>
+        <div id="evMetrics"></div>
+      </div>
+    </div>
+
+    <div id="notes" class="small" style="margin-top:10px;"></div>
+  </section>
+</main>
+
+<script>
+  // --- Helpers ---
+  const ln2 = Math.log(2);
+
+  function clamp(x, a, b){ return Math.max(a, Math.min(b, x)); }
+
+  function aucTrapezoid(t, c){
+    let area = 0;
+    for (let i=1; i<t.length; i++){
+      area += 0.5*(c[i]+c[i-1])*(t[i]-t[i-1]);
+    }
+    return area;
+  }
+
+  function maxWithT(t, c){
+    let imax = 0;
+    for (let i=1; i<c.length; i++) if (c[i] > c[imax]) imax = i;
+    return { cmax: c[imax], tmax: t[imax], idx: imax };
+  }
+
+  function fmt(x){
+    if (!isFinite(x)) return '—';
+    if (Math.abs(x) >= 100) return x.toFixed(1);
+    if (Math.abs(x) >= 10) return x.toFixed(2);
+    if (Math.abs(x) >= 1) return x.toFixed(3);
+    return x.toFixed(4);
+  }
+
+  // --- PK models ---
+  function concIVBolo(dose, vd, k, t){
+    const C0 = dose / vd;
+    return t.map(tt => C0 * Math.exp(-k*tt));
+  }
+
+  function concExtrav(dose, vd, F, Ka, k, t){
+    // handle Ka ~ k with a stable limit approximation
+    const eps = 1e-6;
+    if (Math.abs(Ka - k) < eps){
+      // limit as Ka -> k : C(t) = (F*Dose/Vd) * (k*t) * e^{-k t}
+      const A = (F*dose)/vd;
+      return t.map(tt => A * (k*tt) * Math.exp(-k*tt));
+    }
+    const A = (F*dose*Ka) / (vd*(Ka-k));
+    return t.map(tt => A * (Math.exp(-k*tt) - Math.exp(-Ka*tt)));
+  }
+
+  // --- Plot ---
+  function drawPlot(canvas, series, opts){
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0,0,W,H);
+
+    // margins
+    const m = {l:70, r:20, t:20, b:50};
+    const pw = W - m.l - m.r;
+    const ph = H - m.t - m.b;
+
+    // Compute bounds
+    const tAll = series.flatMap(s => s.t);
+    const tMin = 0;
+    const tMax = Math.max(...tAll);
+
+    // For y: depends on scale
+    let yMin = Infinity, yMax = 0;
+
+    for (const s of series){
+      for (const cc of s.c){
+        if (opts.yscale === 'log'){
+          if (cc > 0){
+            yMin = Math.min(yMin, cc);
+            yMax = Math.max(yMax, cc);
+          }
+        } else {
+          yMin = 0;
+          yMax = Math.max(yMax, cc);
+        }
+      }
+    }
+
+    if (opts.yscale === 'log'){
+      if (!isFinite(yMin) || yMin <= 0) yMin = 1e-3;
+      yMin = Math.pow(10, Math.floor(Math.log10(yMin)));
+      yMax = Math.pow(10, Math.ceil(Math.log10(yMax || 1)));
+    } else {
+      yMax = yMax * 1.08;
+      if (yMax <= 0) yMax = 1;
+    }
+
+    function xPix(tt){ return m.l + (tt - tMin) / (tMax - tMin) * pw; }
+
+    function yPix(cc){
+      if (opts.yscale === 'log'){
+        const v = Math.log10(Math.max(cc, 1e-12));
+        const vmin = Math.log10(yMin);
+        const vmax = Math.log10(yMax);
+        return m.t + (vmax - v) / (vmax - vmin) * ph;
+      }
+      return m.t + (yMax - cc) / (yMax - yMin) * ph;
+    }
+
+    // grid
+    ctx.strokeStyle = '#eee';
+    ctx.lineWidth = 1;
+
+    // vertical ticks
+    const xTicks = 8;
+    for (let i=0; i<=xTicks; i++){
+      const tt = tMin + (tMax - tMin) * i / xTicks;
+      const x = xPix(tt);
+      ctx.beginPath(); ctx.moveTo(x, m.t); ctx.lineTo(x, m.t+ph); ctx.stroke();
+    }
+
+    // horizontal ticks
+    const yTicks = 8;
+    for (let i=0; i<=yTicks; i++){
+      const y = m.t + ph * i / yTicks;
+      ctx.beginPath(); ctx.moveTo(m.l, y); ctx.lineTo(m.l+pw, y); ctx.stroke();
+    }
+
+    // axes
+    ctx.strokeStyle = '#333';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(m.l, m.t);
+    ctx.lineTo(m.l, m.t+ph);
+    ctx.lineTo(m.l+pw, m.t+ph);
+    ctx.stroke();
+
+    // labels
+    ctx.fillStyle = '#111';
+    ctx.font = '14px system-ui, sans-serif';
+    ctx.fillText('Concentración', 12, 18);
+    ctx.fillText('Tiempo (h)', m.l + pw/2 - 35, H - 12);
+
+    // x tick labels
+    ctx.font = '12px system-ui, sans-serif';
+    ctx.fillStyle = '#444';
+    for (let i=0; i<=xTicks; i++){
+      const tt = tMin + (tMax - tMin) * i / xTicks;
+      const x = xPix(tt);
+      ctx.fillText(tt.toFixed(0), x - 6, m.t+ph+20);
+    }
+
+    // y tick labels
+    if (opts.yscale === 'log'){
+      const decades = [];
+      const d0 = Math.log10(yMin), d1 = Math.log10(yMax);
+      for (let d=Math.ceil(d0); d<=Math.floor(d1); d++) decades.push(d);
+      for (const d of decades){
+        const val = Math.pow(10, d);
+        const y = yPix(val);
+        ctx.fillText('1e' + d, 18, y + 4);
+      }
+    } else {
+      for (let i=0; i<=yTicks; i++){
+        const val = yMax - (yMax - yMin) * i / yTicks;
+        const y = m.t + ph * i / yTicks;
+        ctx.fillText(val.toFixed(0), 20, y + 4);
+      }
+    }
+
+    // series drawing (no custom colors requested by user; use distinct but default-ish)
+    const palette = ['#111', '#0066cc'];
+
+    series.forEach((s, idx) => {
+      ctx.strokeStyle = palette[idx % palette.length];
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i=0; i<s.t.length; i++){
+        const x = xPix(s.t[i]);
+        const y = yPix(s.c[i]);
+        if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+      }
+      ctx.stroke();
+
+      // marker at Cmax
+      if (s.max){
+        const x = xPix(s.max.tmax);
+        const y = yPix(s.max.cmax);
+        ctx.fillStyle = palette[idx % palette.length];
+        ctx.beginPath(); ctx.arc(x,y,4,0,Math.PI*2); ctx.fill();
+      }
+    });
+
+    // legend
+    ctx.fillStyle = '#111';
+    ctx.font = '12px system-ui, sans-serif';
+    let lx = m.l + 10, ly = m.t + 18;
+    series.forEach((s, idx) => {
+      ctx.fillStyle = palette[idx % palette.length];
+      ctx.fillRect(lx, ly-10, 14, 3);
+      ctx.fillStyle = '#111';
+      ctx.fillText(s.label, lx+20, ly-6);
+      ly += 18;
+    });
+  }
+
+  function metricsHTML(label, t, c, k){
+    const mx = maxWithT(t,c);
+    const auc = aucTrapezoid(t,c);
+    return `
+      <div class="kv"><span><b>Cmax</b></span><span>${fmt(mx.cmax)}</span></div>
+      <div class="kv"><span><b>Tmax (h)</b></span><span>${fmt(mx.tmax)}</span></div>
+      <div class="kv"><span><b>AUC(0–t)</b></span><span>${fmt(auc)}</span></div>
+      <div class="kv"><span><b>k (h⁻¹)</b></span><span>${fmt(k)}</span></div>
+    `;
+  }
+
+  // --- UI wiring ---
+  const el = (id)=>document.getElementById(id);
+
+  function syncRangeNumber(rangeId, numId){
+    const r = el(rangeId), n = el(numId);
+    r.addEventListener('input', ()=>{ n.value = r.value; });
+    n.addEventListener('input', ()=>{ r.value = clamp(parseFloat(n.value||r.min), parseFloat(r.min), parseFloat(r.max)); });
+  }
+
+  syncRangeNumber('F','Fnum');
+  syncRangeNumber('Ka','Kanum');
+
+  function resetDefaults(){
+    el('route').value = 'both';
+    el('dose').value = 1000;
+    el('vd').value = 50;
+    el('thalf').value = 4;
+    el('tmax').value = 24;
+    el('F').value = 0.8; el('Fnum').value = 0.8;
+    el('Ka').value = 1.2; el('Kanum').value = 1.2;
+    el('yscale').value = 'linear';
+    recalc();
+  }
+
+  function recalc(){
+    const dose = parseFloat(el('dose').value);
+    const vd = parseFloat(el('vd').value);
+    const thalf = parseFloat(el('thalf').value);
+    const tmax = parseFloat(el('tmax').value);
+    const F = parseFloat(el('Fnum').value);
+    const Ka = parseFloat(el('Kanum').value);
+    const route = el('route').value;
+    const yscale = el('yscale').value;
+
+    const notes = [];
+    if (!(dose>0) || !(vd>0) || !(thalf>0) || !(tmax>0)){
+      el('notes').innerHTML = '<span class="err">Revise los valores: dosis, Vd, t½ y tiempo total deben ser &gt; 0.</span>';
+      return;
+    }
+
+    const k = ln2 / thalf;
+
+    // time grid
+    const n = 241; // about every 0.1 h for 24h
+    const t = Array.from({length:n}, (_,i)=> i*(tmax/(n-1)));
+
+    const civ = concIVBolo(dose, vd, k, t);
+    const cev = concExtrav(dose, vd, F, Ka, k, t);
+
+    // compute and show metrics
+    el('ivMetrics').innerHTML = metricsHTML('IV', t, civ, k);
+    el('evMetrics').innerHTML = metricsHTML('EV', t, cev, k);
+
+    // notes
+    if (Ka < k) notes.push('<span class="warn"><b>Ka &lt; k</b>: posible patrón flip‑flop (absorción más lenta que eliminación).</span>');
+    if (Math.abs(Ka-k)/k < 0.05) notes.push('Ka ~ k: se usa aproximación numérica estable.');
+    if (F < 0.5) notes.push('F baja: menor exposición (AUC) y Cmax para la misma dosis.');
+
+    el('notes').innerHTML = notes.length ? notes.join('<br>') : '<span class="small">Sugerencia: cambie Ka y F para observar el efecto en Cmax/Tmax/AUC.</span>';
+
+    // prepare series per selection
+    const series = [];
+    const ivMax = maxWithT(t,civ);
+    const evMax = maxWithT(t,cev);
+
+    if (route === 'iv' || route === 'both') series.push({label:'IV bolo', t, c:civ, max: ivMax});
+    if (route === 'extrav' || route === 'both') series.push({label:'Oral/IM/SC', t, c:cev, max: evMax});
+
+    drawPlot(el('plot'), series, {yscale});
+  }
+
+  el('recalc').addEventListener('click', recalc);
+  el('reset').addEventListener('click', resetDefaults);
+
+  // auto-update on changes
+  ['route','dose','vd','thalf','tmax','F','Fnum','Ka','Kanum','yscale'].forEach(id => {
+    el(id).addEventListener('input', ()=>{ recalc(); });
+    el(id).addEventListener('change', ()=>{ recalc(); });
+  });
+
+  // initial
+  recalc();
+</script>
+</body>
+</html>
